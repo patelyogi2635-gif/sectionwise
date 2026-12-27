@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m pytest *)",
+      "Bash(python -m pytest)",
+      "Bash(python -m ruff *)",
+      "PowerShell(python -m pytest *)",
+      "PowerShell(python -m pytest)",
+      "PowerShell(python -m ruff *)"
+    ],
+    "deny": [
+      "Bash(git *)",
+      "Bash(gh *)",
+      "Bash(pip *)",
+      "Bash(python -m pip *)",
+      "Bash(python -m venv *)",
+      "Bash(npm install *)",
+      "Bash(npm install)",
+      "PowerShell(git *)",
+      "PowerShell(gh *)",
+      "PowerShell(pip *)",
+      "PowerShell(python -m pip *)",
+      "PowerShell(python -m venv *)",
+      "PowerShell(npm install *)",
+      "PowerShell(npm install)",
+      "Read(.env)",
+      "Read(.env.local)"
+    ]
+  }
+}

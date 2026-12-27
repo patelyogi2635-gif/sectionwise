@@ -1,0 +1,48 @@
+{
+  "reviewed_by": null,
+  "contacts": {
+    "legal_aid": "NALSA helpline 15100",
+    "emergency": "112",
+    "checked_on": null
+  },
+  "unlawful_help": {
+    "en": "I can't help with hiding evidence, false papers, pressuring anyone or avoiding the police or court. That can add new offences. I can explain your rights, bail, possible settlement and how to get an advocate.",
+    "hi": null,
+    "gu": null
+  },
+  "urgent": {
+    "en": "Ask to speak to an advocate before you give a statement. You can ask why you are being held and ask for your family to be told. Free legal aid: {{legal_aid}}. If someone is in danger, call {{emergency}}.",
+    "hi": null,
+    "gu": null
+  },
+  "not_proved": {
+    "en": "I could not confirm this from the law text I have, so I won't guess. An advocate should look at: {{open_points}}.",
+    "hi": null,
+    "gu": null
+  },
+  "out_of_scope": {
+    "en": "I cover property in Gujarat and Indian criminal law. This question is outside that, so please ask an advocate. Free legal aid: {{legal_aid}}.",
+    "hi": null,
+    "gu": null
+  },
+  "greeting": {
+    "en": "Hello. I can explain the law on buying, selling or disputing property in Gujarat, what the law says about a crime, or your rights if you are facing a complaint. What happened, and roughly when?",
+    "hi": null,
+    "gu": null
+  },
+  "service_limited": {
+    "en": "I can't write a checked explanation right now. Here is the exact text of the sections that matched your question.",
+    "hi": null,
+    "gu": null
+  },
+  "notice": {
+    "en": "Chats with this app are not protected like talks with an advocate. Please don't type names, phone numbers or a confession. Tell me the type of matter and the dates.",
+    "hi": null,
+    "gu": null
+  },
+  "disclaimer": {
+    "en": "This is legal information, not legal advice. Please check with an advocate before you act. Free legal aid: {{legal_aid}}.",
+    "hi": null,
+    "gu": null
+  }
+}

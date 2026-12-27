@@ -1,0 +1,106 @@
+# Phase 2: Search and rules
+
+**Goal:** for any question, code picks the right law by date and state, and the right section appears in the top 8. No language model is used in this phase.
+
+| Input | Output |
+|---|---|
+| Indexed law from phase 1, reviewed scenarios | `controllers/rules.py`, `controllers/retrieval.py`, a search preview endpoint, measured retrieval scores |
+
+## You need first
+
+- Phase 1 gate passed.
+- At least 25 scenarios with `expected_sections` and `reviewed_by` filled in by a person.
+
+## Tasks
+
+### 2.1 Rule engine
+
+`controllers/rules.py`, pure functions only.
+
+- Choose the penal law and the procedure law from the table in spec section 5. Return the choice, the reason, the dates used, and `needs_advocate`.
+- Handle an exact date, a month, a year, a range and a missing date. If "June 2024" is known only as a month, it is before 1 July. If only "2024" is known, the result is unknown.
+- Build the search filter: acts, states (`IN` and `GJ`), date and allowed statuses. Property questions use today's date unless the user gives a transaction date.
+- Add the `text_as_of` warning for older offences.
+- Return provisions that a rule forces into the results.
+- Calculate deadlines only from reviewed rows. With none loaded yet, return unknown.
+
+Tests: 30 June and 1 July 2024, offence before and proceedings after, offence across the date, month precision, year precision, future date rejected, missing dates.
+
+### 2.2 Exact lookup
+
+Parse "BNS 318", "section 318(4) of BNS", "IPC 420", "s. 41A CrPC", "sec 482" and Hindi or Gujarati words for section. Read MongoDB directly. With no act named, return every match and set `ask_which_act`. A number that does not exist returns "not found". It never returns a near number.
+
+### 2.3 Hybrid search
+
+- For each query, one vector pipeline and one text pipeline, 30 results each, with the same filter. Fuse them all in one `$rankFusion`, then group by section and keep the top 8.
+- Embed up to three queries in one Voyage request. Code rejects a query that holds a name, date, amount or redaction mark. Section numbers go to exact lookup, not to the embedding.
+- Timeout and retry. If embeddings are unavailable or at their limit, use text search and exact lookup only, and set a `text_only` flag. Never wait more than a few seconds for the limiter.
+
+Tests: filter by date, state and status, `not_in_force` never returned, another variant never returned, grouping, merge order is stable, embedding timeout falls back to text search.
+
+### 2.4 Linked sections
+
+- Build links once from the parsed text: "subject to section", "as defined in section", "punishable under section", provisos and exceptions. Store them in `section_links`.
+- After search, add linked provisions one step away, with a limit. Mark them as linked, so they do not count towards the top 8 score.
+- Order: definition, punishment, exception, procedure.
+
+### 2.5 Budget and weak results
+
+- Fit full sections into the token budget as described in spec section 6.
+- Define a weak result from score and agreement between vector and text search. Set the threshold from `dev` scenarios and store it in config. Retry once with a wider act filter.
+
+### 2.6 Search preview endpoint
+
+`POST /api/v1/admin/search-preview`, protected by `X-Admin-Key`.
+
+Request: `query`, `offence_date`, `proceedings_date`, `mode`, `state`. Response: rule decision, filter used, top 8 with scores from each method, linked provisions, and time for each step. Set up the header in OpenAPI so Swagger shows an Authorize button.
+
+### 2.7 Retrieval evaluation
+
+`scripts/evaluate.py --step retrieval --split dev`:
+
+- Score only reviewed scenarios. Report hit rate at 1, 3 and 8, mean reciprocal rank, and the count behind each number.
+- List every miss with the expected section, its rank if any, and what came first.
+- Save a dated JSON result in `evals/results/`.
+- Embed all scenario questions in a few batched requests and save the vectors in `evals/results/raw/`, so a repeat run needs no new requests.
+- `--variant` chooses the index, so two setups can be compared on the same scenarios.
+
+### 2.8 Compare, one change at a time
+
+Give the user the commands to measure each setup on `dev`:
+
+1. Text search only
+2. Vectors only, `voyage-4`
+3. Hybrid, `voyage-4`
+4. Hybrid, `voyage-4-large`
+5. Best so far plus linked sections
+6. Best so far plus `search_context`, when enough contexts exist
+7. Best so far plus the Voyage reranker, only if the gate is still missed
+
+Record each result in `docs/progress.md`. Keep a technique only if it raises the score. If two setups tie, keep the simpler one.
+
+Fix misses at their cause: wrong date filter, bad chunk, missing everyday words, or a wrong expected answer that the reviewer should check. Do not add rules for a single scenario.
+
+## How you test this phase
+
+1. `python -m pytest`
+2. `uvicorn main:app --reload`, open `http://127.0.0.1:8000/docs`, press **Authorize** and enter your `ADMIN_API_KEY`.
+3. Try `search-preview`:
+
+| Query | Mode | Offence date | Expect |
+|---|---|---|---|
+| Someone tricked me into paying and disappeared | crime_info | 2024-08-10 | BNS chosen, a cheating section near the top |
+| Same query | crime_info | 2024-06-10 | IPC chosen, the older cheating section near the top |
+| section 482 | crime_info | none | CrPC and BNSS versions, `ask_which_act` true |
+| BNS 999 | crime_info | none | Not found |
+| sale deed not registered | property_buy | none | Property sections only, no criminal sections |
+
+4. `python -m scripts.evaluate --step retrieval --split dev`
+5. When you are happy with dev, run once: `python -m scripts.evaluate --step retrieval --split holdout`
+
+## Gate
+
+- The expected section is in the top 8 for 95% or more of reviewed scenarios. Report the count, such as 38 of 40.
+- All date rule tests pass.
+- No result is out of force on the relevant date.
+- Exact lookup is right for every section named in a scenario.

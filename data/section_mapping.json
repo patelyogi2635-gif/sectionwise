@@ -1,0 +1,14 @@
+{
+  "note": "First rows from the project spec. A person checks each row against the official text and sets verified to true. Unverified rows may help search but never appear in an answer.",
+  "rows": [
+    {"subject": "Cheating and inducing delivery of property", "old": ["ipc-420"], "new": ["bns-318-4"], "verified": false},
+    {"subject": "Criminal breach of trust, punishment", "old": ["ipc-406"], "new": ["bns-316-2"], "verified": false},
+    {"subject": "Criminal trespass", "old": ["ipc-441", "ipc-447"], "new": ["bns-329"], "verified": false},
+    {"subject": "Criminal intimidation", "old": ["ipc-503", "ipc-506"], "new": ["bns-351"], "verified": false},
+    {"subject": "Notice of appearance before police", "old": ["crpc-41a"], "new": ["bnss-35-3", "bnss-35-4", "bnss-35-5", "bnss-35-6"], "verified": false},
+    {"subject": "Settling (compounding) an offence", "old": ["crpc-320"], "new": ["bnss-359"], "verified": false},
+    {"subject": "Bail in non-bailable offences", "old": ["crpc-437"], "new": ["bnss-480"], "verified": false},
+    {"subject": "Anticipatory bail", "old": ["crpc-438"], "new": ["bnss-482"], "verified": false},
+    {"subject": "Inherent powers of the High Court", "old": ["crpc-482"], "new": ["bnss-528"], "verified": false}
+  ]
+}
