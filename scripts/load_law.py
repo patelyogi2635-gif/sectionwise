@@ -99,12 +99,18 @@ def parse_all(act_ids: Sequence[str]) -> None:
         list(pool.map(parse_file, act_ids))
 
 
+def known_ids() -> set[str]:
+    """Collect the IDs of all sections and provisions of every parsed act."""
+    known: set[str] = set()
+    for path in PARSED.glob("*.json"):
+        known |= provision_ids(ingestion.load_dump(path)[1])
+    return known
+
+
 def unknown_links() -> list[str]:
     """List IDs in the section links that do not exist in the parsed acts."""
-    known: set[str] = set()
+    known = known_ids()
     parsed = {path.stem for path in PARSED.glob("*.json")}
-    for act_id in parsed:
-        known |= provision_ids(ingestion.load_dump(PARSED / f"{act_id}.json")[1])
     links = ingestion.read_links(LINKS)
     wanted = {item for link in links for item in (link.from_id, link.to_id)}
     return sorted(item for item in wanted if item.split("-")[0] in parsed and item not in known)
@@ -118,15 +124,19 @@ async def store_acts(db: AsyncDatabase, act_ids: Sequence[str]) -> None:
         act_ids: The acts to write. Each one must have a file in data/parsed.
     """
     await store.ensure_indexes(db)
+    known = known_ids()
     for act_id in act_ids:
         act, sections, rows, _ = ingestion.load_dump(PARSED / f"{act_id}.json")
         await store.upsert_act(db, act)
         await store.upsert_sections(db, act_id, sections)
         await store.replace_schedule(db, act_id, rows)
-        print(f"Loaded {act_id}: {len(sections)} sections, {len(rows)} schedule rows")
+        found = ingestion.find_links(act_id, sections, known)
+        await store.replace_text_links(db, act_id, found)
+        counts = f"{len(sections)} sections, {len(rows)} schedule rows, {len(found)} text links"
+        print(f"Loaded {act_id}: {counts}")
     links = ingestion.read_links(LINKS)
     await store.replace_links(db, links)
-    print(f"Loaded {len(links)} section links")
+    print(f"Loaded {len(links)} links from old to new law")
 
 
 async def load_acts(act_ids: Sequence[str]) -> None:

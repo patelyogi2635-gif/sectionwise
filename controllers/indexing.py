@@ -13,11 +13,11 @@ from pymongo.asynchronous.database import AsyncDatabase
 from config import Settings
 from controllers import store
 from controllers.llm import estimate_tokens, load_prompt
+from core.clients import Embed
 from models.section import Act, Chunk, Provision, ProvisionKind, Section, SectionStatus
 
 log = structlog.get_logger()
 
-Embed = Callable[[Sequence[str], str], Awaitable[list[list[float]]]]
 Ask = Callable[[str, dict[str, str], dict], Awaitable[dict]]
 
 OPEN_END = date(9999, 12, 31)

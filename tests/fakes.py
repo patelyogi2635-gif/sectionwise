@@ -2,6 +2,8 @@ import copy
 import re
 from types import SimpleNamespace
 
+from pymongo.errors import OperationFailure
+
 OPERATORS = {
     "$lte": lambda value, limit: value is not None and value <= limit,
     "$gte": lambda value, limit: value is not None and value >= limit,
@@ -14,17 +16,92 @@ OPERATORS = {
 }
 
 
+def _values(document, name):
+    first, _, rest = name.partition(".")
+    value = document.get(first)
+    if not rest:
+        return [value]
+    return [found for item in value or [] for found in _values(item, rest)]
+
+
 def _matches(document, query):
     for name, wanted in query.items():
         if name == "$or":
             if not any(_matches(document, option) for option in wanted):
                 return False
-        elif isinstance(wanted, dict) and any(key.startswith("$") for key in wanted):
-            if not all(OPERATORS[op](document.get(name), arg) for op, arg in wanted.items()):
+        elif name == "$and":
+            if not all(_matches(document, option) for option in wanted):
                 return False
-        elif document.get(name) != wanted:
+        elif isinstance(wanted, dict) and any(key.startswith("$") for key in wanted):
+            values = _values(document, name)
+            if not all(any(OPERATORS[op](v, arg) for v in values) for op, arg in wanted.items()):
+                return False
+        elif wanted not in _values(document, name):
             return False
     return True
+
+
+def _clause_matches(document, clause):
+    (kind, options), *rest = clause.items()
+    assert not rest
+    if kind == "equals":
+        return document.get(options["path"]) == options["value"]
+    if kind == "in":
+        return document.get(options["path"]) in options["value"]
+    if kind == "range":
+        limits = {f"${name}": value for name, value in options.items() if name != "path"}
+        return _matches(document, {options["path"]: limits})
+    assert kind == "compound"
+    required = all(_clause_matches(document, item) for item in options.get("filter", []))
+    optional = options.get("should", [])
+    found = sum(_clause_matches(document, item) for item in optional)
+    return required and found >= options.get("minimumShouldMatch", 0)
+
+
+def _vector_search(documents, stage):
+    scored = []
+    for document in documents:
+        if "vector" in document and _matches(document, stage["filter"]):
+            pairs = zip(document["vector"], stage["queryVector"], strict=True)
+            scored.append((sum(a * b for a, b in pairs), document))
+    return sorted(scored, key=lambda pair: -pair[0])[: stage["limit"]]
+
+
+def _text_search(documents, stage):
+    compound = stage["compound"]
+    words = set(compound["must"][0]["text"]["query"].lower().split())
+    scored = []
+    for document in documents:
+        if all(_clause_matches(document, clause) for clause in compound["filter"]):
+            score = len(words & set(document["search_text"].lower().split()))
+            if score:
+                scored.append((float(score), document))
+    return sorted(scored, key=lambda pair: -pair[0])
+
+
+def _run_pipeline(documents, stages):
+    first = stages[0]
+    if "$vectorSearch" in first:
+        scored = _vector_search(documents, first["$vectorSearch"])
+    else:
+        scored = _text_search(documents, first["$search"])
+    for stage in stages[1:]:
+        scored = scored[: stage["$limit"]]
+    return scored
+
+
+def _run_fusion(documents, stage):
+    fused = {}
+    for name, stages in stage["input"]["pipelines"].items():
+        for rank, (score, document) in enumerate(_run_pipeline(documents, stages), start=1):
+            entry = fused.setdefault(document["chunk_id"], [0.0, document, []])
+            entry[0] += 1 / (60 + rank)
+            entry[2].append({"inputPipelineName": name, "rank": rank, "value": score})
+    absent = {"inputPipelineName": "other", "rank": "NA"}
+    return [
+        {**document, "score": score, "score_details": {"details": [*details, absent]}}
+        for score, document, details in fused.values()
+    ]
 
 
 def _project(document, fields):
@@ -118,12 +195,29 @@ def fake_collection(search_indexes=None):
         documents[:] = kept
         return SimpleNamespace(deleted_count=removed)
 
+    async def aggregate(stages, maxTimeMS=None):
+        assert maxTimeMS
+        calls.append(("aggregate", stages))
+        fields = [name for name, keep in stages[-1]["$project"].items() if keep == 1]
+        if "$rankFusion" in stages[0]:
+            if collection.rejects_fusion:
+                raise OperationFailure("Unrecognized pipeline stage", 40324)
+            found = _run_fusion(documents, stages[0]["$rankFusion"])
+            fields += ["score", "score_details"]
+        else:
+            scored = _run_pipeline(documents, stages[:-1])
+            found = [{**document, "own_score": score} for score, document in scored]
+            fields.append("own_score")
+        return fake_cursor([{name: item[name] for name in fields} for item in found])
+
     async def count_documents(query):
         return sum(_matches(d, query) for d in documents)
 
-    return SimpleNamespace(
+    collection = SimpleNamespace(
         documents=documents,
         calls=calls,
+        rejects_fusion=False,
+        aggregate=aggregate,
         search_indexes=indexes,
         create_index=create_index,
         create_search_index=create_search_index,
@@ -136,6 +230,7 @@ def fake_collection(search_indexes=None):
         delete_many=delete_many,
         count_documents=count_documents,
     )
+    return collection
 
 
 COLLECTIONS = (

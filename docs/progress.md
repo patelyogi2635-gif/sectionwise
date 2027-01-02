@@ -7,7 +7,7 @@ Claude Code updates this file after every task. The user confirms each gate.
 | Phase | State | Gate confirmed by user on |
 |---|---|---|
 | 1 Law data | Ready to test | |
-| 2 Search and rules | Not started | |
+| 2 Search and rules | Building | |
 | 3 Crime mode, end to end | Not started | |
 | 4 Property and My situation | Not started | |
 | 5 Product and launch | Not started | |
@@ -44,6 +44,19 @@ Phase 1:
 - [x] 1.9 Sections endpoint
 - [x] 1.10 First scenarios
 
+Phase 2:
+
+- [x] 2.1 Rule engine
+- [x] 2.2 Exact lookup
+- [x] 2.3 Hybrid search
+- [x] 2.4 Linked sections
+- [ ] 2.5 Budget and weak results. The code is built. `WEAK_SEARCH_STRENGTH` is not set, because it needs the scenario answers
+- [x] 2.6 Search preview endpoint
+- [x] 2.7 Retrieval evaluation
+- [ ] 2.8 Compare, one change at a time. Waits for the scenario answers
+
+Tasks 2.2 to 2.7 are tested with fakes only. Nothing in phase 2 has run against the real MongoDB or Voyage yet.
+
 The user ran the live commands for MongoDB and Voyage and reported the results on 2027-01-02.
 
 ## Decisions
@@ -74,13 +87,25 @@ The user ran the live commands for MongoDB and Voyage and reported the results o
 | 2027-01-02 | Phase 1 stays "Ready to test" until `matches_official` is filled in. Phase 2 may start meanwhile | The spot check has no recorded results |
 | 2027-01-02 | In phase 4, self-checked scores are enough to build and test. The advocate's review moves from the phase gate to the conditions for release | User's decision |
 | 2027-01-02 | `docs/spec.md` is the only current spec. Ignore `sectionwise-spec.md` | User's decision |
+| 2027-01-02 | Invented scenario questions may go to Voyage in everyday words, after code removes names, dates and amounts. Scores are labelled "raw everyday question" | User's decision. Recorded in `CLAUDE.md` for `scenarios.jsonl` only |
+| 2027-01-02 | No offence date: IPC and BNS are searched separately and interleaved, BNS first. Each result shows its law and dates | User's decision, so that one law cannot fill the top 8 |
+| 2027-01-02 | Older offence with no proceedings date: procedure law is unknown, and CrPC and BNSS are both searched | User's decision |
+| 2027-01-02 | The wider retry adds property acts to crime searches and criminal acts to disputes. Buy and sell stay property only. All other filters stay | User's decision |
+| 2027-01-02 | "Top 8" and "top 8 or linked" are reported separately. The 95% gate uses "top 8" only | User's decision |
+| 2027-01-02 | "Section 482" gives three matches: IPC, CrPC and BNSS | Confirmed by the user |
+| 2027-01-02 | A preview query that holds a name, number, date or amount gets a 422. In `search_law` such a query is dropped, for vectors and for text search | Rules 5 and 6. Names are found only by capital letters and by phrases such as "my name is" |
+| 2027-01-02 | Sections named in the question come first in the top 8, if they apply on the date. Others are shown under `exact` with `applies: false` | No law out of force may be ranked |
+| 2027-01-02 | Strength of a search = mean of the best vector score and the share of the first three sections that both methods found | Task 2.5 asks for score and agreement in one threshold |
+| 2027-01-02 | A scenario passes the gate only when all its expected sections are in the top 8 | The stricter reading. The report also shows the best expected section alone |
+| 2027-01-02 | A text link is skipped when its act is unclear. Text links are stored as `source: text`, `verified: false` | A missing link is safer than a wrong one |
+| 2027-01-02 | `RETRIEVAL_TOKEN_BUDGET` is 3000 and `SECTION_MAX_TOKENS` is 1200 to start with | A reasoning call must stay under about 4,500 input tokens |
 
 ## Waiting for a person
 
-- User: `expected_sections` for at least 25 scenarios, with `reviewed_by` set to "self". Needed in phase 2 after the code is built, not before. Some dates in the scenarios stand for a month only, as their notes say.
+- User: `expected_sections` for at least 25 scenarios, with `reviewed_by` set to "self". Needed now for tasks 2.5, 2.7 and 2.8. `dev` has only 22 scenarios that expect a normal answer, so some must come from `holdout`. Some dates in the scenarios stand for a month only, as their notes say.
 - Advocate: review before public launch and before anyone else uses My situation mode. This includes the transition rules and the fixed replies.
 - User: fill in `matches_official` for the 40 rows of `data/reports/spot_check.csv`.
-- User: run `python -m scripts.load_law --all` again, so that MongoDB gets the verified mapping rows.
+- User: run `python -m scripts.load_law --all` again, so that MongoDB gets the verified mapping rows and the links read from the text (task 2.4).
 - Official commencement notification for Gujarat Act 9 of 2026.
 - Start dates of the 15 Gujarat amendments: 8 in CrPC, 6 in Registration, 1 in IPC. IDs contain `-gj-`.
 - `text_as_of` for IPC, CrPC, TPA and Registration.
@@ -104,3 +129,5 @@ Scores from scenarios with `reviewed_by` "self" are written as "self-checked".
 | A fixed size limit for footnote marks dropped real small text | A mark is a digit clearly smaller than its own line |
 | Some tables have a second layer of spaces, which split words | The order of characters in the PDF decides where a space is |
 | BNS has no schedule, so section 358 took in the Statement of Objects and Reasons | The act ends at that heading too |
+| The pattern that reads section numbers took 37 seconds on one IPC provision. It also reads user text | It no longer backtracks, and its repeats are bounded. Hostile input of 2,000 characters takes under 0.1 seconds, with a test |
+| Amendment brackets in the PDFs cut lists of sections, so links pointed to CrPC instead of IPC | Lists run on across brackets, and unclear references are skipped |

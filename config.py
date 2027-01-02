@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     rerank_enabled: bool = False
     rerank_model: str = "rerank-2.5"
 
+    search_top: int = 8
+    search_limit: int = 30
+    search_candidates: int = 600
+    search_max_queries: int = 3
+    query_embed_seconds: float = 4.0
+    linked_limit: int = 6
+    retrieval_token_budget: int = 3000
+    section_max_tokens: int = 1200
+    weak_search_strength: float | None = None
+
     chunk_max_tokens: int = 350
     context_max_tokens: int = 80
     index_wait_seconds: int = 600

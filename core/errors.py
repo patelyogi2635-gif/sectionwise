@@ -13,6 +13,7 @@ log = structlog.get_logger()
 class ErrorCode(StrEnum):
     INVALID_REQUEST = "invalid_request"
     NOT_FOUND = "not_found"
+    ADMIN_KEY_WRONG = "admin_key_wrong"
     ACT_NOT_FOUND = "act_not_found"
     SECTION_NOT_FOUND = "section_not_found"
     SECTION_NOT_IN_FORCE = "section_not_in_force"
@@ -26,6 +27,7 @@ class ErrorCode(StrEnum):
 DEFAULTS: dict[ErrorCode, tuple[int, str]] = {
     ErrorCode.INVALID_REQUEST: (422, "The request is not valid."),
     ErrorCode.NOT_FOUND: (404, "Not found."),
+    ErrorCode.ADMIN_KEY_WRONG: (401, "The admin key is missing or wrong."),
     ErrorCode.ACT_NOT_FOUND: (404, "This act is not loaded."),
     ErrorCode.SECTION_NOT_FOUND: (404, "This act has no section with this number."),
     ErrorCode.SECTION_NOT_IN_FORCE: (404, "This section was not in force on this date."),

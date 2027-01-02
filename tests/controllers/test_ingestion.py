@@ -3,6 +3,7 @@ import json
 from datetime import date
 
 import pytest
+from laws import law_section, rule
 from pages import make_page, pdf_bytes, table_page, text_chars
 
 from controllers import ingestion
@@ -400,4 +401,50 @@ def test_read_sources_and_links(tmp_path):
     assert [(x.from_id, x.to_id, x.verified) for x in found] == [
         ("a-1", "b-1", True),
         ("a-2", "b-1", True),
+    ]
+
+
+def links_of(provisions, known, act_id="bns"):
+    section = law_section(act_id, "10", "text", provisions)
+    found = ingestion.find_links(act_id, [section], known | {"bns-10"})
+    return [(link.from_id, link.to_id, link.type.value) for link in found]
+
+
+KNOWN = {"bns-5", "bns-5-1", "bns-6", "bns-7", "bnss-5", "ipc-5", "ipc-6", "ipc-6a"}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Subject to the provisions of section 5, a kite", [("bns-5", "exception")]),
+        ("a kite as defined in sub-section (1) of section 5", [("bns-5-1", "definition")]),
+        ("within the meaning of section 5(9)", [("bns-5", "definition")]),
+        ("an offence punishable with fine under section 5", [("bns-5", "punishment")]),
+        ("punishable under sections 5 to 7", [(f"bns-{n}", "punishment") for n in (5, 6, 7)]),
+        ("punishable under section 5 of the Indian Penal Code", [("ipc-5", "punishment")]),
+        (
+            "punishable under section 5, [section 6 or section 6A] of the Indian Penal Code",
+            [("ipc-5", "punishment"), ("ipc-6", "punishment"), ("ipc-6a", "punishment")],
+        ),
+        ("as defined in section 5 of the Kite Companies Act, 1956", []),
+        ("punishable under section 5 or that other one of the Kite Code", []),
+        ("as defined in section 99", []),
+        ("as defined in section 10", []),
+        ("the court may use section 5", []),
+    ],
+)
+def test_links_are_read_from_the_words_before_a_reference(text, expected):
+    found = links_of([rule("bns-10-1", text)], KNOWN)
+    assert found == [("bns-10-1", target, kind) for target, kind in expected]
+
+
+def test_references_in_provisos_and_exceptions_are_links():
+    provisions = [
+        rule("bns-10-1", "A kite."),
+        rule("bns-10-1-prv-1", "Provided that section 5 applies", "proviso", "bns-10-1"),
+        rule("bns-10-1-exc-1", "Except under section 6", "exception", "bns-10-1"),
+    ]
+    assert links_of(provisions, KNOWN) == [
+        ("bns-10-1-prv-1", "bns-5", "proviso"),
+        ("bns-10-1-exc-1", "bns-6", "exception"),
     ]

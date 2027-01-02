@@ -30,6 +30,8 @@ There is no outside reviewer for now.
 - Choose the penal law and the procedure law from the table in spec section 5. Return the choice, the reason, the dates used, and `needs_advocate`.
 - Handle an exact date, a month, a year, a range and a missing date. If "June 2024" is known only as a month, it is before 1 July. If only "2024" is known, the result is unknown.
 - Build the search filter: acts, states (`IN` and `GJ`), date and allowed statuses. Property questions use today's date unless the user gives a transaction date.
+- With no offence date, or one too vague to decide, search IPC and BNS separately, each with its own filter, and interleave the results with BNS first. Label each result with its law and the dates it covers.
+- With an older offence and no proceedings date, the procedure law is unknown, so search both CrPC and BNSS. With an offence on or after 1 July 2024 it is BNSS.
 - Add the `text_as_of` warning for older offences.
 - Return provisions that a rule forces into the results.
 - Calculate deadlines only from reviewed rows. With none loaded yet, return unknown.
@@ -57,7 +59,7 @@ Tests: filter by date, state and status, `not_in_force` never returned, another 
 ### 2.5 Budget and weak results
 
 - Fit full sections into the token budget as described in spec section 6.
-- Define a weak result from score and agreement between vector and text search. Set the threshold from self-checked `dev` scenarios and store it in config. Build the code first and leave the threshold unset until the user has given the answers. Tick this task only when it is set. Retry once with a wider act filter.
+- Define a weak result from score and agreement between vector and text search. Set the threshold from self-checked `dev` scenarios and store it in config. Build the code first and leave the threshold unset until the user has given the answers. Tick this task only when it is set. Retry once with a wider act filter: crime searches add the property acts, disputes add the criminal acts, buy and sell stay property only. The retry keeps the date, state and status filters.
 
 ### 2.6 Search preview endpoint
 
@@ -72,6 +74,8 @@ Request: `query`, `offence_date`, `proceedings_date`, `mode`, `state`. Response:
 - Score only scenarios with `reviewed_by` filled in. Label the scores "self-checked" when it is "self", and count the rest as "not checked". Report hit rate at 1, 3 and 8, mean reciprocal rank, and the count behind each number.
 - List every miss with the expected section, its rank if any, and what came first.
 - Save a dated JSON result in `evals/results/`.
+- Remove names, dates and amounts from each scenario question by code before it is embedded. Section numbers go to exact lookup. Label these scores "raw everyday question", because live searches in phase 3 use rewritten legal queries. `CLAUDE.md` allows this for `scenarios.jsonl` only.
+- Report "top 8" and "top 8 or linked" separately. The gate uses "top 8" only.
 - Embed all scenario questions in a few batched requests and save the vectors in `evals/results/raw/`, so a repeat run needs no new requests.
 - `--variant` chooses the index, so two setups can be compared on the same scenarios.
 
@@ -101,7 +105,7 @@ Fix misses at their cause: wrong date filter, bad chunk, missing everyday words,
 |---|---|---|---|
 | Someone tricked me into paying and disappeared | crime_info | 2024-08-10 | BNS chosen, a cheating section near the top |
 | Same query | crime_info | 2024-06-10 | IPC chosen, the older cheating section near the top |
-| section 482 | crime_info | none | CrPC and BNSS versions, `ask_which_act` true |
+| section 482 | crime_info | none | Three matches: IPC, CrPC and BNSS, `ask_which_act` true |
 | BNS 999 | crime_info | none | Not found |
 | sale deed not registered | property_buy | none | Property sections only, no criminal sections |
 

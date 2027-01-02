@@ -107,3 +107,19 @@ async def test_documents_hold_only_plain_values(db):
     assert type(db.section_links.documents[0]["type"]) is str
     assert type(db.sections.documents[0]["status"]) is str
     assert db.sections.documents[0]["effective_from"].tzinfo is not None
+
+
+async def test_text_links_are_replaced_for_one_act_only(db):
+    def link(from_id, to_id, source="text"):
+        kind = "definition" if source == "text" else "replaced_by"
+        return SectionLink(from_id=from_id, to_id=to_id, type=kind, subject="s", source=source)
+
+    await store.replace_links(db, [link("bns-1", "bns-9", "mapping")])
+    await store.replace_text_links(db, "bns", [link("bns-1", "bns-2"), link("bns-1", "bns-3")])
+    await store.replace_text_links(db, "bnss", [link("bnss-1", "bnss-2")])
+    await store.replace_text_links(db, "bns", [link("bns-1", "bns-3")])
+    stored = {(d["from_id"], d["to_id"]) for d in db.section_links.documents}
+    assert stored == {("bns-1", "bns-9"), ("bns-1", "bns-3"), ("bnss-1", "bnss-2")}
+    found = await store.read_links(db, ["bns-1"])
+    assert [item.to_id for item in found] == ["bns-3"]
+    assert await store.read_links(db, []) == await store.read_sections(db, []) == []

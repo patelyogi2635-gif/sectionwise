@@ -11,10 +11,14 @@ from pathlib import Path
 
 import pdfplumber
 
+from controllers.retrieval import find_citations
 from models.section import (
     Act,
     ActReport,
+    Citation,
     ContentsEntry,
+    LinkSource,
+    LinkType,
     Paragraph,
     PrintedLine,
     Provision,
@@ -137,6 +141,18 @@ HEADING_WORDS = frozenset(
 MIN_COLUMN = 20
 CELL_END = re.compile(r"[.\]]\s*$")
 DITTO = re.compile(r"^\W*Ditto\W*$", re.IGNORECASE)
+LINK_PHRASES = (
+    (LinkType.PUNISHMENT, re.compile(r"\bpunishable\s+(?:[\w-]+\s+){0,8}under\s+$", re.I)),
+    (LinkType.EXCEPTION, re.compile(r"\bsubject\s+to\s+(?:[\w-]+\s+){0,8}$", re.I)),
+    (LinkType.DEFINITION, re.compile(r"\b(?:defined\s+in|within\s+the\s+meaning\s+of)\s+$", re.I)),
+)
+LATER_ACT = re.compile(
+    r"[^.;]{0,200}?\bof\s+the\s+(?!said\b)[A-Z][\w ]{0,80}?(?:Act|Code|Sanhita|Adhiniyam)\b"
+)
+LINK_KINDS = {
+    ProvisionKind.PROVISO: LinkType.PROVISO,
+    ProvisionKind.EXCEPTION: LinkType.EXCEPTION,
+}
 PAGE_NUMBER_TOP = 700
 SCHEDULE_CODES = {"bnss": "bns", "crpc": "ipc"}
 SCHEDULE_TITLE = re.compile(r"^\W*THE FIRST SCHEDULE\W*$")
@@ -1683,3 +1699,66 @@ def load_dump(path: Path) -> tuple[Act, list[Section], list[ScheduleRow], ActRep
         [ScheduleRow.model_validate(item) for item in data["schedule"]],
         ActReport.model_validate(data["report"]),
     )
+
+
+def find_links(act_id: str, sections: Sequence[Section], known: set[str]) -> list[SectionLink]:
+    """Read the references from one provision to another out of the official text.
+
+    A reference counts when the words before it say "subject to", "defined in", "within the
+    meaning of" or "punishable under", or when it stands in a proviso or an exception. A
+    reference to an act that is not loaded is skipped. So is one that may belong to an act named
+    later in the same clause, because a missing link is safer than a wrong one.
+
+    Args:
+        act_id: The act.
+        sections: All sections of the act.
+        known: The IDs of all sections and provisions of every parsed act.
+
+    Returns:
+        The links, each with the printed words as its subject. They are not marked as verified,
+        because no person has checked them.
+    """
+    links: dict[tuple[str, str, LinkType], SectionLink] = {}
+    for section in sections:
+        for provision in section.provisions:
+            for start, end, citations in find_citations(provision.text):
+                kind = _link_type(provision, provision.text[max(0, start - 200) : start])
+                unclear = LATER_ACT.match(provision.text, end) is not None
+                for citation in citations if kind else ():
+                    if unclear and citation.act_id is None:
+                        continue
+                    target = _link_target(citation.act_id or act_id, citation, known)
+                    if citation.other_act or not target or _same_section(target, section):
+                        continue
+                    printed = " ".join(provision.text[start:end].split())
+                    links[(provision.provision_id, target, kind)] = SectionLink(
+                        from_id=provision.provision_id,
+                        to_id=target,
+                        type=kind,
+                        subject=printed,
+                        source=LinkSource.TEXT,
+                    )
+    return list(links.values())
+
+
+def _link_type(provision: Provision, before: str) -> LinkType | None:
+    """Choose the type of a reference from the words before it, or from its provision."""
+    for kind, phrase in LINK_PHRASES:
+        if phrase.search(before):
+            return kind
+    return LINK_KINDS.get(provision.kind)
+
+
+def _link_target(act_id: str, citation: Citation, known: set[str]) -> str | None:
+    """Find the named provision, or the section when only that exists."""
+    section_id = f"{act_id}-{citation.number.lower()}"
+    for length in range(len(citation.parts), -1, -1):
+        name = "-".join([section_id, *citation.parts[:length]])
+        if name in known:
+            return name
+    return section_id if any(item.startswith(f"{section_id}-") for item in known) else None
+
+
+def _same_section(target: str, section: Section) -> bool:
+    """Tell whether a reference stays inside its own section."""
+    return target == section.section_id or target.startswith(f"{section.section_id}-")

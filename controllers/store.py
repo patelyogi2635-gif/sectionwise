@@ -7,10 +7,20 @@ import structlog
 from pydantic import BaseModel
 from pymongo import ASCENDING, UpdateOne
 from pymongo.asynchronous.database import AsyncDatabase
-from pymongo.errors import PyMongoError
+from pymongo.errors import OperationFailure, PyMongoError
 from pymongo.operations import SearchIndexModel
 
-from models.section import Act, ScheduleRow, Section, SectionLink, SectionStatus
+from config import Settings
+from models.section import (
+    Act,
+    DateWindow,
+    LinkType,
+    ScheduleRow,
+    SearchFilter,
+    Section,
+    SectionLink,
+    SectionStatus,
+)
 
 log = structlog.get_logger()
 
@@ -19,6 +29,9 @@ TEXT_INDEX = "law_chunks_text"
 SEARCH_INDEXES = (VECTOR_INDEX, TEXT_INDEX)
 DATED_STATUSES = (SectionStatus.IN_FORCE.value, SectionStatus.REPEALED.value)
 MAX_PAGE = 100
+MAX_LINKS = 300
+RRF_CONSTANT = 60
+HIT_FIELDS = ("chunk_id", "section_id", "provision_id", "act_id")
 USAGE_DAYS = 35
 FILTER_FIELDS = ("variant", "dense_model", "act_id", "state", "status", "kind")
 DATE_FIELDS = ("effective_from", "effective_to")
@@ -54,6 +67,9 @@ async def ensure_indexes(db: AsyncDatabase) -> None:
         unique=True,
     )
     await db.sections.create_index([("act_id", ASCENDING), ("sort_key", ASCENDING)])
+    await db.sections.create_index("number")
+    await db.sections.create_index("section_id")
+    await db.sections.create_index("provisions.provision_id")
     await db.section_links.create_index(
         [("from_id", ASCENDING), ("to_id", ASCENDING), ("type", ASCENDING)], unique=True
     )
@@ -351,3 +367,225 @@ async def requests_today(db: AsyncDatabase, provider: str, model: str) -> int:
     """Read how many requests were sent to a model today."""
     found = await db.usage_counters.find_one(_usage_key(provider, model), {"requests": 1})
     return found["requests"] if found else 0
+
+
+async def find_sections(db: AsyncDatabase, number: str, act_id: str | None) -> list[Section]:
+    """Read every version of a section number, in one act or in all acts.
+
+    Args:
+        db: The application database.
+        number: The exact section number, such as 41A.
+        act_id: The act, or None for every act.
+
+    Returns:
+        The sections, sorted by act and then by version.
+    """
+    query = {"number": number} | ({"act_id": act_id} if act_id else {})
+    cursor = db.sections.find(query, {"_id": 0})
+    cursor = cursor.sort([("act_id", ASCENDING), ("version", ASCENDING)]).limit(MAX_PAGE)
+    return [_read_section(document) for document in await cursor.to_list(MAX_PAGE)]
+
+
+async def read_sections(db: AsyncDatabase, ids: Collection[str]) -> list[Section]:
+    """Read every version of the sections that have or hold one of these IDs."""
+    if not ids:
+        return []
+    wanted = {"$in": sorted(ids)}
+    query = {"$or": [{"section_id": wanted}, {"provisions.provision_id": wanted}]}
+    cursor = db.sections.find(query, {"_id": 0})
+    cursor = cursor.sort([("section_id", ASCENDING), ("version", ASCENDING)]).limit(MAX_PAGE)
+    return [_read_section(document) for document in await cursor.to_list(MAX_PAGE)]
+
+
+async def replace_text_links(db: AsyncDatabase, act_id: str, links: Sequence[SectionLink]) -> None:
+    """Save the links read from the text of an act and remove those that are gone.
+
+    Args:
+        db: The application database.
+        act_id: The act whose text holds the references.
+        links: The complete list of links from this act.
+    """
+    await replace_links(db, links)
+    current = {(link.from_id, link.to_id, link.type.value) for link in links}
+    query = {"source": "text", "from_id": {"$regex": f"^{act_id}-"}}
+    stored = [d async for d in db.section_links.find(query, {"from_id": 1, "to_id": 1, "type": 1})]
+    for document in stored:
+        key = {name: document[name] for name in ("from_id", "to_id", "type")}
+        if tuple(key.values()) not in current:
+            await db.section_links.delete_many(key)
+
+
+async def read_links(db: AsyncDatabase, from_ids: Collection[str]) -> list[SectionLink]:
+    """Read the links that leave these provisions, except the links from old to new law."""
+    if not from_ids:
+        return []
+    query = {"from_id": {"$in": sorted(from_ids)}, "type": {"$ne": LinkType.REPLACED_BY.value}}
+    cursor = db.section_links.find(query, {"_id": 0})
+    cursor = cursor.sort([("from_id", ASCENDING), ("to_id", ASCENDING)]).limit(MAX_LINKS)
+    return [SectionLink.model_validate(d) for d in await cursor.to_list(MAX_LINKS)]
+
+
+def _vector_filter(
+    lane: dict[str, DateWindow], search: SearchFilter, variant: str, dense_model: str
+) -> dict:
+    """Write the filter of one lane for vector search."""
+    acts = [
+        {
+            "$and": [
+                {"act_id": act_id},
+                {"effective_from": {"$lte": _to_mongo(window.end)}},
+                {"effective_to": {"$gte": _to_mongo(window.start)}},
+            ]
+        }
+        for act_id, window in lane.items()
+    ]
+    return {
+        "$and": [
+            {"variant": variant},
+            {"dense_model": dense_model},
+            {"state": {"$in": search.states}},
+            {"status": {"$in": _to_mongo(list(search.statuses))}},
+            {"$or": acts},
+        ]
+    }
+
+
+def _text_filter(
+    lane: dict[str, DateWindow], search: SearchFilter, variant: str, dense_model: str
+) -> list[dict]:
+    """Write the same filter of one lane for full-text search."""
+    acts = [
+        {
+            "compound": {
+                "filter": [
+                    {"equals": {"path": "act_id", "value": act_id}},
+                    {"range": {"path": "effective_from", "lte": _to_mongo(window.end)}},
+                    {"range": {"path": "effective_to", "gte": _to_mongo(window.start)}},
+                ]
+            }
+        }
+        for act_id, window in lane.items()
+    ]
+    return [
+        {"equals": {"path": "variant", "value": variant}},
+        {"equals": {"path": "dense_model", "value": dense_model}},
+        {"in": {"path": "state", "value": search.states}},
+        {"in": {"path": "status", "value": _to_mongo(list(search.statuses))}},
+        {"compound": {"should": acts, "minimumShouldMatch": 1}},
+    ]
+
+
+def search_pipelines(
+    lane: dict[str, DateWindow],
+    search: SearchFilter,
+    texts: Sequence[str],
+    vectors: Sequence[Sequence[float]],
+    settings: Settings,
+) -> dict[str, list[dict]]:
+    """Write one vector pipeline and one text pipeline for each query, with the same filter.
+
+    Args:
+        lane: The acts to search, with the days on which each one must have been in force.
+        search: The states and statuses.
+        texts: The queries for full-text search.
+        vectors: The queries as vectors.
+        settings: The application settings.
+
+    Returns:
+        The pipelines by name.
+    """
+    names = (settings.search_variant, settings.dense_model)
+    limit = settings.search_limit
+    pipelines: dict[str, list[dict]] = {}
+    for number, vector in enumerate(vectors):
+        stage = {
+            "index": VECTOR_INDEX,
+            "path": "vector",
+            "queryVector": list(vector),
+            "numCandidates": settings.search_candidates,
+            "limit": limit,
+            "filter": _vector_filter(lane, search, *names),
+        }
+        pipelines[f"vector_{number}"] = [{"$vectorSearch": stage}]
+    for number, text in enumerate(texts):
+        words = {"text": {"query": text, "path": "search_text"}}
+        compound = {"must": [words], "filter": _text_filter(lane, search, *names)}
+        stage = {"index": TEXT_INDEX, "compound": compound}
+        pipelines[f"text_{number}"] = [{"$search": stage}, {"$limit": limit}]
+    return pipelines
+
+
+async def run_search(
+    db: AsyncDatabase, pipelines: dict[str, list[dict]], timeout_ms: int
+) -> tuple[list[dict], str]:
+    """Run the pipelines and fuse their results by rank.
+
+    MongoDB fuses them in one request. If the cluster rejects that stage, the pipelines run one
+    after the other and are fused here with the same formula.
+
+    Args:
+        db: The application database.
+        pipelines: The output of search_pipelines.
+        timeout_ms: The most time one database request may take.
+
+    Returns:
+        The chunks, best first, and where they were fused: mongodb or python. Each chunk has its
+        IDs, its score, and under found_by the rank and own score in each pipeline.
+
+    Raises:
+        PyMongoError: The database failed.
+    """
+    if not pipelines:
+        return [], "none"
+    try:
+        return await _fuse_in_mongodb(db, pipelines, timeout_ms), "mongodb"
+    except OperationFailure as error:
+        if error.timeout:
+            raise
+        log.warning("rank_fusion_rejected", error_code=error.code)
+    return await _fuse_in_python(db, pipelines, timeout_ms), "python"
+
+
+async def _fuse_in_mongodb(
+    db: AsyncDatabase, pipelines: dict[str, list[dict]], timeout_ms: int
+) -> list[dict]:
+    """Run all pipelines in one $rankFusion stage."""
+    fields = {name: 1 for name in HIT_FIELDS} | {"_id": 0}
+    scores = {"score": {"$meta": "score"}, "score_details": {"$meta": "scoreDetails"}}
+    stages = [
+        {"$rankFusion": {"input": {"pipelines": pipelines}, "scoreDetails": True}},
+        {"$project": fields | scores},
+    ]
+    cursor = await db.law_chunks.aggregate(stages, maxTimeMS=timeout_ms)
+    hits = await cursor.to_list(None)
+    for hit in hits:
+        details = hit.pop("score_details", None) or {}
+        hit["found_by"] = {
+            item["inputPipelineName"]: (item["rank"], item.get("value"))
+            for item in details.get("details", [])
+            if isinstance(item.get("rank"), int) and item["rank"] > 0
+        }
+    return _best_first(hits)
+
+
+async def _fuse_in_python(
+    db: AsyncDatabase, pipelines: dict[str, list[dict]], timeout_ms: int
+) -> list[dict]:
+    """Run the pipelines one by one and add up 1 / (60 + rank) for each chunk."""
+    fields = {name: 1 for name in HIT_FIELDS} | {"_id": 0}
+    hits: dict[str, dict] = {}
+    for name, stages in pipelines.items():
+        kind = "vectorSearchScore" if name.startswith("vector") else "searchScore"
+        project = {"$project": fields | {"own_score": {"$meta": kind}}}
+        cursor = await db.law_chunks.aggregate([*stages, project], maxTimeMS=timeout_ms)
+        for rank, found in enumerate(await cursor.to_list(None), start=1):
+            own_score = found.pop("own_score", None)
+            hit = hits.setdefault(found["chunk_id"], found | {"score": 0.0, "found_by": {}})
+            hit["score"] += 1 / (RRF_CONSTANT + rank)
+            hit["found_by"][name] = (rank, own_score)
+    return _best_first(list(hits.values()))
+
+
+def _best_first(hits: list[dict]) -> list[dict]:
+    """Sort by score, and by ID when scores are equal, so that the order never changes."""
+    return sorted(hits, key=lambda hit: (-hit["score"], hit["chunk_id"]))

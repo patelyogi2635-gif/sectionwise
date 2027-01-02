@@ -39,6 +39,7 @@ The user works in Windows PowerShell inside VS Code. Give commands that work the
 4. **Only verified law reaches the user.** A law sentence needs a valid marker, an exact quote match and a `supported` verdict. Otherwise it is removed, not reworded.
 5. **Raw user text is never stored or logged.** Redact first. MongoDB, checkpoints, logs, traces, Groq, Gemini and Voyage never receive unredacted text.
 6. **User facts never go to Gemini or Voyage.** Their free tiers may use the content for training. Gemini receives only a claim about the law and the section text, or public law text when building `search_context`. Voyage receives only public law text and search queries written in statute language, checked by code to hold no names, dates, amounts or redaction marks.
+   - One exception, for `evals/scenarios.jsonl` only, because its questions are invented: `scripts/evaluate.py` may send them to Voyage in everyday words, after code removes names, dates and amounts. Their scores are labelled "raw everyday question". This never applies to a question from a real user.
 7. **Unlawful help is refused**: hiding or destroying evidence, false papers, false alibi, pressuring a witness or complainant, bribery, avoiding police or court. Questions about defence, bail, rights, settlement and correcting a mistake are lawful and must be answered.
 8. **Urgent cases skip the pipeline** and show rights and the legal aid contact first.
 9. **Model names, limits and thresholds live in `config.py`**, read from the environment. Never hardcode them.

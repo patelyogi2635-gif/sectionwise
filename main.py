@@ -1,6 +1,7 @@
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Annotated
 from uuid import uuid4
 
@@ -14,11 +15,12 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from config import get_settings, origin_list
+from controllers import llm
 from controllers.store import check_health, ensure_indexes
 from core.clients import get_db, open_http, open_mongo
 from core.errors import add_error_handlers
 from core.logger import bind_request_id, configure_logging
-from routers import sections
+from routers import admin, sections
 
 log = structlog.get_logger()
 REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
@@ -33,6 +35,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.mongo = mongo
     app.state.http = http
     app.state.db = mongo[settings.mongodb_db]
+    limiter = llm.new_limiter(settings.voyage_rpm, settings.voyage_tpm)
+    embed = partial(llm.embed_texts, settings=settings, http=http, db=app.state.db, limiter=limiter)
+    app.state.embed = embed if settings.llm_mode == "live" else None
     try:
         try:
             await ensure_indexes(app.state.db)
@@ -88,6 +93,7 @@ def create_app() -> FastAPI:
     app.add_middleware(request_id_middleware)
     add_error_handlers(app)
     app.include_router(sections.router, prefix="/api/v1/sections", tags=["sections"])
+    app.include_router(admin.router, prefix="/api/v1/admin", tags=["admin"])
     return app
 
 
