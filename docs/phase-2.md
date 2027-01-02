@@ -4,12 +4,22 @@
 
 | Input | Output |
 |---|---|
-| Indexed law from phase 1, reviewed scenarios | `controllers/rules.py`, `controllers/retrieval.py`, a search preview endpoint, measured retrieval scores |
+| Indexed law from phase 1, scenarios with answers filled in by the user | `controllers/rules.py`, `controllers/retrieval.py`, a search preview endpoint, measured retrieval scores |
 
 ## You need first
 
-- Phase 1 gate passed.
-- At least 25 scenarios with `expected_sections` and `reviewed_by` filled in by a person.
+- Phase 1 built and indexed. The user allowed phase 2 to start before the phase 1 gate is passed, because only the spot check results are still to be recorded.
+
+The scenario answers are not needed to start. See the next section.
+
+## Scenario answers
+
+There is no outside reviewer for now.
+
+- The user fills `expected_sections` for at least 25 scenarios from the official text and sets `reviewed_by` to "self".
+- Claude Code never fills or suggests these answers.
+- Scores from these scenarios are called "self-checked", never "reviewed", in the script output, the saved results and `docs/progress.md`.
+- Build the code for tasks 2.1 to 2.7 first, with tests on fixtures. Then stop and ask the user for the answers. They are needed to set the threshold in 2.5, to run the evaluation in 2.7 and to compare setups in 2.8.
 
 ## Tasks
 
@@ -47,7 +57,7 @@ Tests: filter by date, state and status, `not_in_force` never returned, another 
 ### 2.5 Budget and weak results
 
 - Fit full sections into the token budget as described in spec section 6.
-- Define a weak result from score and agreement between vector and text search. Set the threshold from `dev` scenarios and store it in config. Retry once with a wider act filter.
+- Define a weak result from score and agreement between vector and text search. Set the threshold from self-checked `dev` scenarios and store it in config. Build the code first and leave the threshold unset until the user has given the answers. Tick this task only when it is set. Retry once with a wider act filter.
 
 ### 2.6 Search preview endpoint
 
@@ -59,7 +69,7 @@ Request: `query`, `offence_date`, `proceedings_date`, `mode`, `state`. Response:
 
 `scripts/evaluate.py --step retrieval --split dev`:
 
-- Score only reviewed scenarios. Report hit rate at 1, 3 and 8, mean reciprocal rank, and the count behind each number.
+- Score only scenarios with `reviewed_by` filled in. Label the scores "self-checked" when it is "self", and count the rest as "not checked". Report hit rate at 1, 3 and 8, mean reciprocal rank, and the count behind each number.
 - List every miss with the expected section, its rank if any, and what came first.
 - Save a dated JSON result in `evals/results/`.
 - Embed all scenario questions in a few batched requests and save the vectors in `evals/results/raw/`, so a repeat run needs no new requests.
@@ -79,7 +89,7 @@ Give the user the commands to measure each setup on `dev`:
 
 Record each result in `docs/progress.md`. Keep a technique only if it raises the score. If two setups tie, keep the simpler one.
 
-Fix misses at their cause: wrong date filter, bad chunk, missing everyday words, or a wrong expected answer that the reviewer should check. Do not add rules for a single scenario.
+Fix misses at their cause: wrong date filter, bad chunk, missing everyday words, or a wrong expected answer. For a wrong answer, show the user the scenario and let them check it against the official text. Do not propose the answer. Do not add rules for a single scenario.
 
 ## How you test this phase
 
@@ -95,12 +105,12 @@ Fix misses at their cause: wrong date filter, bad chunk, missing everyday words,
 | BNS 999 | crime_info | none | Not found |
 | sale deed not registered | property_buy | none | Property sections only, no criminal sections |
 
-4. `python -m scripts.evaluate --step retrieval --split dev`
+4. When Claude Code asks for them, fill `expected_sections` in `evals/scenarios.jsonl` for at least 25 scenarios and set `reviewed_by` to "self". Then run `python -m scripts.evaluate --step retrieval --split dev`
 5. When you are happy with dev, run once: `python -m scripts.evaluate --step retrieval --split holdout`
 
 ## Gate
 
-- The expected section is in the top 8 for 95% or more of reviewed scenarios. Report the count, such as 38 of 40.
+- The expected section is in the top 8 for 95% or more of the self-checked scenarios, with at least 25 of them. Report the count, such as 38 of 40, and call it self-checked.
 - All date rule tests pass.
 - No result is out of force on the relevant date.
 - Exact lookup is right for every section named in a scenario.

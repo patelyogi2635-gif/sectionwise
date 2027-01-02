@@ -311,7 +311,9 @@ One file per step in `prompts/`. `base.md` is added before every other prompt. D
 
 `expected_behaviour` is one of `answer`, `ask`, `refuse`, `not_sure`, `urgent`, `out_of_scope`.
 
-- A person sets `expected_sections` and `reviewed_by`. Scenarios with `reviewed_by: null` are skipped and counted as "not reviewed".
+- A person sets `expected_sections` and `reviewed_by`. Claude Code never fills or suggests them. Scenarios with `reviewed_by: null` are skipped and counted as "not checked".
+- There is no outside reviewer for now. The user fills the answers from the official text and sets `reviewed_by` to "self". Scores from these scenarios are reported as "self-checked", never as "reviewed".
+- An advocate's review is still required before public launch, and before anyone other than the user uses My situation mode. "self" does not replace it.
 - Tune on `dev`. Use `holdout` only to report the final score.
 - Each step is scored alone: routing, retrieval, matching, final answer.
 

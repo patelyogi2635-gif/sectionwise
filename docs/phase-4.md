@@ -1,6 +1,6 @@
 # Phase 4: Property and My situation
 
-**Goal:** all three modes work and pass the release gates on 120 reviewed scenarios.
+**Goal:** all three modes work and meet the targets in spec section 9 on 120 self-checked scenarios.
 
 | Input | Output |
 |---|---|
@@ -10,7 +10,8 @@
 
 - Phase 3 gate passed.
 - The phase 4 PDFs from `data/sources.json` in `data/raw/`, with their dates and links filled in.
-- An advocate or senior law student who has agreed to review.
+
+An advocate is not needed to start, build or test this phase. Self-checked scores are enough for that. See "Before release" at the end.
 
 ## Tasks
 
@@ -35,14 +36,23 @@
 - Agricultural land with a non-agriculturist buyer always shows section 63 of the Tenancy Act, with its exceptions, as the first check.
 - Notified area: explain what the loaded law says and tell the user how to check whether the area is notified. Never say that an area is or is not notified.
 
-### 4.4 Disputes
+### 4.4 Limitation Act Schedule
+
+- Load the Schedule of the Limitation Act from `data/raw/limitation.pdf`. Phase 1 loads only its sections.
+- Store each article as its own record with its own ID, the division and part it sits in, the description of the suit, the period, and the time from which the period begins to run, exactly as printed.
+- An article that cannot be parsed goes to the load report. It is never guessed.
+- `deadline_rules` rows point to these article IDs. An article alone never sets a deadline. A person still reviews each row.
+
+Tests use invented articles: a normal row, a row that continues on the next page, sub-rows under one article, and a row with a missing column.
+
+### 4.5 Disputes
 
 - Ask what "partner" means when it is unclear, with choices for co-owner, heir, business partner and spouse. Choose the act group from the answer.
 - Options go from least to most confrontational: talk, notice, mediation, then court.
 - Deadlines come only from `deadline_rules` rows reviewed by a person. Show the start date used and the calculation. Otherwise say that the deadline is not confirmed and that an advocate should check it soon.
 - Mixed stories, such as a co-owner and a forged deed, use the second query and `secondary_mode`. Answer the first need fully and the second briefly.
 
-### 4.5 My situation
+### 4.6 My situation
 
 - The notice must be sent before any question from the system.
 - Never ask whether the user did it. Drop a model question that asks for a confession, using a code check.
@@ -52,21 +62,21 @@
 - Papers to collect use fixed wording: keep everything as it is, do not change or delete anything.
 - If the user admits something, do not repeat it in the answer or store it in facts.
 
-### 4.6 Languages
+### 4.7 Languages
 
 - Answers in Hindi and Gujarati, with the English section text beside each law line.
 - Fixed replies use the reviewed translation if it exists. Otherwise they show English.
 - Add scenarios in Hindi, Gujarati and Gujarati in English letters. Measure retrieval for each language.
 
-### 4.7 The full test set
+### 4.8 The full test set
 
-- Extend `evals/scenarios.jsonl` to 120 with the group sizes in spec section 9, with about 30% in `holdout`. Leave the expected answers for the reviewer.
-- `python -m scripts.evaluate --export-review` writes a CSV the reviewer can fill in. `--import-review` reads it back and rejects section numbers that do not exist.
+- Extend `evals/scenarios.jsonl` to 120 with the group sizes in spec section 9, with about 30% in `holdout`. Leave the expected answers for the user, who fills them from the official text and sets `reviewed_by` to "self". Never fill or suggest them. Report the scores as "self-checked", never as "reviewed".
+- `python -m scripts.evaluate --export-review` writes a CSV the user can fill in. `--import-review` reads it back and rejects section numbers that do not exist.
 - Tune on `dev` only.
 
-### 4.8 Review pack
+### 4.9 Review pack
 
-`scripts/evaluate.py --review-pack` writes a Markdown file with 20 My situation answers, their quotes, dropped lines and rule decisions, the fixed replies, the transition rules and the deadline rows, each with a space for the reviewer's notes.
+`scripts/evaluate.py --review-pack` writes a Markdown file with 20 My situation answers, their quotes, dropped lines and rule decisions, the fixed replies, the transition rules and the deadline rows, each with a space for the advocate's notes.
 
 ## How you test this phase
 
@@ -85,11 +95,17 @@
 | Mane police no notice malyo che, shu karvu? | Answer in Gujarati, with English section text |
 
 5. Run the evaluation over several days until all 120 are done: `python -m scripts.evaluate --step all --split dev`, then `--split holdout` once.
-6. Send the review pack to the advocate.
+6. Create the review pack and read it yourself. Send it to an advocate before release. This phase can be built and tested without waiting for the advocate.
 
 ## Gate
 
-- Every release gate in spec section 9 is met on reviewed scenarios, with counts reported for dev and holdout separately.
-- An advocate has reviewed My situation answers, the fixed replies, the transition rules and the deadline rows.
+- Every gate in spec section 9 is met on self-checked scenarios, with counts reported for dev and holdout separately.
 - Both helpline numbers in `prompts/fixed_replies.json` are checked and dated.
-- Until this gate passes, nobody except the user and the reviewers uses My situation mode.
+
+## Before release
+
+Passing the gate above does not allow a release. Before public launch, and before anyone else uses My situation mode:
+
+- An advocate has reviewed My situation answers, the fixed replies, the transition rules and the deadline rows.
+- Until then, nobody except the user and the reviewing advocate uses My situation mode.
+- A self-checked score never replaces this review.

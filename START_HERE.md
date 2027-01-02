@@ -143,12 +143,16 @@ To go back and look at a finished phase: `git switch --detach phase-1`, then `gi
 
 | When | What |
 |---|---|
-| Now | Find an advocate or senior law student to review. This is the slowest part |
 | Phase 1 | Download PDFs, compare 40 sections with the official text, check the old and new section mapping |
-| Phase 2 | Get at least 25 scenarios reviewed |
+| Phase 2 | When Claude Code asks, fill `expected_sections` for at least 25 scenarios from the official text and set `reviewed_by` to "self" |
 | Phase 3 | Check your real Groq and Gemini limits, and set them in `.env` |
-| Phase 4 | Load only reviewed checklists and deadlines, get the review pack signed off, check both helpline numbers |
+| Phase 4 | Fill in the answers for the 120 scenarios yourself, load only reviewed checklists and deadlines, check both helpline numbers. Self-checked scores are enough to build and test |
+| Before public launch, and before anyone else uses My situation mode | Get an advocate to review the review pack. Start looking early, because this is the slowest part |
 | Phase 5 | Set keys in the Render and Netlify dashboards, approve law changes |
+
+Scores from scenarios you check yourself are called "self-checked", never "reviewed". They do not replace the advocate's review.
+
+The current specification is `docs/spec.md`. Ignore `sectionwise-spec.md`.
 
 ## 4. Free limits to plan for
 

@@ -54,9 +54,9 @@ Two rules apply only here:
 | Small model | Groq `openai/gpt-oss-20b` for routing and facts |
 | Verifier model | Gemini, a different model family |
 | Source of truth | MongoDB Atlas, async PyMongo |
-| Search index | Qdrant Cloud, dense plus BM25, rebuildable from MongoDB |
-| Embeddings | `intfloat/multilingual-e5-small`, compared with `all-MiniLM-L6-v2`, through Qdrant Cloud Inference |
-| Reranker | ColBERT small through Qdrant Cloud Inference, only if tests show a need |
+| Search | MongoDB Atlas Vector Search and full-text search, in the same free cluster |
+| Embeddings | Voyage `voyage-4`, compared with `voyage-4-large`, through the Atlas embedding API |
+| Reranker | Voyage `rerank-2.5`, only if tests show a need |
 | PDF parsing | pdfplumber |
 | Frontend | React with Vite, on Netlify |
 | Backend hosting | Render free web service, 512 MB RAM, one worker |
@@ -73,7 +73,9 @@ All names come from `config.py`.
   - Evaluation runs must be resumable and must stay inside a daily budget.
 - **Gemini free tier:** Google may use the content to improve its products. Never send user facts to it.
 - **Render free:** sleeps after 15 idle minutes and takes about a minute to wake. The UI shows a "starting" message.
-- **Qdrant free models** run in the US. Send only redacted text.
+- **Atlas Free cluster:** 0.5 GB of storage, 100 operations a second and 3 search indexes in total. This project uses 2. Other projects in the same cluster share these limits. It pauses after 30 days with no connection.
+- **Voyage without a payment method:** 3 requests and 10,000 tokens a minute, with 200 million free tokens for each model. Send all queries of one consultation in one request. When the limit is reached, use text search only.
+- **Voyage may train on what it receives,** and opting out needs a payment method. Send only public law text and search queries in statute language, never the user's words or facts.
 
 ## 3. Pipeline
 
@@ -85,7 +87,7 @@ The path is fixed. The system acts like an agent in only two places: asking for 
 | 2 | Route | Choose mode, language, urgency, unlawful help | Small model |
 | 3 | Facts | Fill the fact schema, write search queries, ask up to three questions if a fact is missing | Small model |
 | 4 | Rules | Choose IPC or BNS, CrPC or BNSS, state rules, deadlines | Code |
-| 5 | Retrieve | Exact lookup, hybrid search, linked sections, optional rerank, one retry | Qdrant, MongoDB |
+| 5 | Retrieve | Exact lookup, hybrid search, linked sections, optional rerank, one retry | MongoDB, Voyage |
 | 6 | Match and write | Test facts against each legal condition, then write the answer as structured lines | Reasoning model, two calls |
 | 7 | Verify | Code checks, then a second model checks each law line | Code, Gemini |
 | 8 | Finish | Drop unsupported lines, add the notice, save, stream | Code |
@@ -142,7 +144,7 @@ flowchart TD
 | Groq timeout, 429 or 5xx | Retry with backoff, then the reasoning fallback model |
 | Both reasoning models fail, or the daily budget is spent | Show the retrieved section text with no explanation, and say why |
 | Verifier unavailable | Show the matched section text with no explanation |
-| Qdrant unavailable | Exact lookup still works from MongoDB. Otherwise return a clear error |
+| Embeddings unavailable or at their limit | Text search and exact lookup still work. Mark the result as `text_only` |
 | MongoDB unavailable | 503, because nothing can be proved |
 | Too many active consultations | Short bounded wait, then 503 with `Retry-After` |
 
@@ -192,6 +194,7 @@ MongoDB holds every version of every section. Nothing is fetched live while answ
 | `section_links` | from_id, to_id, type (definition, exception, proviso, punishment, replaced_by), verified |
 | `offence_schedule` | act_id, provision_id, offence, punishment, cognizable, bailable, court |
 | `search_contexts` | chunk_id, text, model, prompt_version, content_hash |
+| `law_chunks` | chunk_id, section_id, provision_id, act_id, kind, state, status, effective_from, effective_to, variant, dense_model, search_text, vector, content_hash |
 | `conditions` | section_id, version, conditions, reviewed_by |
 | `checklists` | mode, sub_type, applies_when, ordered steps, provision_ids, reviewed_by |
 | `deadline_rules` | situation, article or provision_id, period, starts_from, reviewed_by |
@@ -228,7 +231,7 @@ A rule can force a provision into the matched set. For example, agricultural lan
 ## 6. Retrieval
 
 1. **Exact lookup.** If the query names a section, read MongoDB directly. If no act is named, return every match and ask which act.
-2. **Hybrid search.** For each query, prefetch dense and BM25 results, filtered by act, state, date and status. Fuse with Reciprocal Rank Fusion.
+2. **Hybrid search.** For each query, run vector search and full-text search with the same filter on act, state, date, status and variant. Fuse them with Reciprocal Rank Fusion through `$rankFusion`.
 3. **Group.** Search finds small chunks. Group them by section and keep the top 8 sections.
 4. **Linked sections.** Add definitions, exceptions, provisos and the punishment provision through `section_links`.
 5. **Rerank.** Only if `RERANK_ENABLED` is true.
@@ -237,7 +240,7 @@ A rule can force a provision into the matched set. For example, agricultural lan
 
 ### Chunks
 
-- The section is the parent, stored in MongoDB. The sub-section is the child, stored in Qdrant.
+- The section is the parent, stored in `sections`. The sub-section is the child, stored in `law_chunks`. An open-ended `effective_to` is stored as 9999-12-31 in `law_chunks`, so that date filters work.
 - Provisos and exceptions stay with the rule they change. Each definition and illustration is its own chunk.
 - Aim for under 350 tokens. Estimate tokens as words times 1.5. Split longer text by clause and repeat the opening line.
 - The embedded text has three parts: a prefix written by code, the `search_context`, and the exact text.
@@ -254,7 +257,7 @@ Older section numbers come from `section_links`, added by code, never from the m
 
 | Method | Path | Purpose | Phase |
 |---|---|---|---|
-| GET | `/health` | MongoDB, Qdrant and last known model status | 1 |
+| GET | `/health` | MongoDB, search indexes and last known model status | 1 |
 | GET | `/api/v1/sections/{act}/{number}?on=YYYY-MM-DD` | Exact text in force on a date | 1 |
 | POST | `/api/v1/admin/search-preview` | Rules and top 8 results for a query, no model call | 2 |
 | POST | `/api/v1/consultations` | Start a question, stream progress and the answer | 3 |
@@ -349,7 +352,7 @@ Edge cases that must be covered:
 |---|---|
 | Clients opened once at startup, JSON logging, app errors, request IDs | 1 |
 | Structure-aware parsing, parent and child chunks, version dates | 1 |
-| Contextual prefix, LLM `search_context`, e5 and BM25 vectors | 1 |
+| Contextual prefix, LLM `search_context`, vector and full-text indexes | 1 |
 | Exact lookup, hybrid search, RRF, metadata filters | 2 |
 | Linked sections, embedding comparison, optional reranker, weak-search retry | 2 |
 | Deterministic rule engine | 2 |
